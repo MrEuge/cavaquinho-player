@@ -1,0 +1,60 @@
+<!doctype html><html lang="it"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cavaquinho • Sequenza</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f4ed;color:#153932;font:16px system-ui}main{max-width:480px;margin:auto;padding:24px 18px}header{font-weight:700;font-size:12px;letter-spacing:2px;color:#427467}h1{font-size:25px;margin:9px 0 20px}section{background:white;border-radius:20px;text-align:center;padding:18px;border:1px solid #dfe5dd}b{font-size:26px;letter-spacing:2px}svg{display:block;width:100%;height:205px;margin:5px auto}p{margin:8px 0;color:#44665d}input{width:100%;accent-color:#196552;margin:18px 0}div{display:flex;gap:8px;margin-bottom:12px}button,select{border:none;border-radius:12px;padding:14px 12px;font:600 16px system-ui;background:#dce7df;color:#153932;flex:1}#play{background:#155644;color:white;flex:2}label{display:flex;align-items:center;justify-content:space-between}select{flex:0 0 auto}small{display:block;line-height:1.55;margin-top:12px;color:#46665e}
+</style><main><header>CAVAQUINHO &nbsp; / &nbsp; SEQUENZA</header><h1 id="song">Apri il brano da Excel</h1>
+<section><p id="count"></p><b id="frets"></b><svg id="neck" viewBox="0 0 240 200"></svg><p id="notes"></p><p id="next"></p></section>
+<input id="seek" type="range" min="0" value="0" aria-label="Posizione">
+<div><button id="prev" aria-label="Precedente">◀</button><button id="play">Riproduci</button><button id="stop">Stop</button><button id="skip" aria-label="Successivo">▶</button></div>
+<label>Intervallo fra accordi<select id="delay"><option value="1">1 s</option><option value="1.5">1,5 s</option><option value="2">2 s</option><option selected value="3">3 s</option><option value="4">4 s</option><option value="5">5 s</option></select></label>
+<small id="status">Tocca Riproduci e lascia Safari in primo piano. Pausa e ripresa ripartono dall’accordo visualizzato.</small></main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),titles={"1": "Nascente da Paz", "2": "L\u00e1grimas", "3": "Do Fundo do Nosso Quintal", "5": "Amiga da Minha Mulher", "6": "Meu Oceano", "7": "Aquilo que era mulher", "9": "Testamento de Partideiro", "10": "Verdade"},abc='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_',base=[62,67,71,74],names='Do Do♯ Re Mi♭ Mi Fa Fa♯ Sol La♭ La Si♭ Si'.split(' ');
+function decode(data){
+ let list=[],dict=[];
+ for(let i=0;i<data.length;){
+ let a=abc.indexOf(data[i++]);if(a<0)throw Error();
+ if(a<32){if(!dict[a])throw Error();list.push(dict[a]);continue}
+ let v=[a-33];for(let j=0;j<3;j++)v.push(abc.indexOf(data[i++])-1);
+ if(v.some(x=>x< -1||x>24)||v.every(x=>x<0))throw Error();
+ dict.push(v);list.push(v)}
+ return list
+}
+let seq=[],pos=0,ctx,source,timer,running=false,cache=new Map(),session=0;
+const fmt=v=>v.map(x=>x<0?'×':x).join(' · ');
+function display(){
+ let v=seq[pos];$('seek').value=pos;$('frets').textContent=fmt(v);$('count').textContent='Accordo '+(pos+1)+' di '+seq.length;
+ $('next').textContent=pos+1<seq.length?'Prossimo   '+fmt(seq[pos+1]):'Ultimo accordo';
+ $('notes').textContent=v.map((x,i)=>x<0?'×':names[(base[i]+x)%12]+(Math.floor((base[i]+x)/12)-1)).join('  ·  ');
+ let start=Math.max(...v)>5?Math.min(...v.filter(x=>x>0)):1,n=Math.max(5,Math.max(...v)-start+1),h=159/n,svg='';
+ for(let i=0;i<=n;i++){let y=27+h*i;svg+='<path d="M56 '+y+'h132" stroke="#61756b" stroke-width="'+(!i&&start===1?5:1)+'"/>';if(i<n)svg+='<text x="35" y="'+(y+h*.65)+'" text-anchor="end">'+(start+i)+'</text>'}
+ v.forEach((f,i)=>{let x=56+i*44;svg+='<path d="M'+x+' 27v159" stroke="#16382f"/>';svg+=f>0?'<circle cx="'+x+'" cy="'+(27+(f-start+.5)*h)+'" r="'+Math.min(10,h*.43)+'" fill="#146748"/>':'<text x="'+x+'" y="19" text-anchor="middle">'+(f===0?'○':'×')+'</text>'});$('neck').innerHTML=svg
+}
+function buffer(v){
+ let key=v.join();if(cache.has(key))return cache.get(key);
+ let sr=44100,n=Math.ceil(sr*2.15),b=ctx.createBuffer(1,n,sr),samples=b.getChannelData(0),played=0;
+ for(let i=0;i<4;i++){if(v[i]<0)continue;let f=440*2**((base[i]+v[i]-69)/12),off=Math.round(played++*.022*sr);
+ for(let k=1;k<=8;k++){let a=2*Math.PI*f*k/sr,d=Math.exp(-(3.3+k*1.35)/sr),ds=d*Math.sin(a),dc=d*Math.cos(a),x=0,y=.15/k**1.15,t=1,step=Math.exp(-1400/sr);
+ for(let j=off;j<n;j++){samples[j]+=x*(1-t);let z=x*dc+y*ds;y=y*dc-x*ds;x=z;t*=step}}}
+ let peak=0;for(let x of samples)peak=Math.max(peak,Math.abs(x));for(let j=0;j<n;j++)samples[j]*=.95/peak;
+ cache.set(key,b);return b
+}
+function pause(){session++;clearTimeout(timer);running=false;if(source){try{source.stop()}catch{}source=null}$('play').textContent='Riproduci'}
+function sound(){
+ display();if(source)try{source.stop()}catch{}
+ source=ctx.createBufferSource();source.buffer=buffer(seq[pos]);source.connect(ctx.destination);source.start();
+ timer=setTimeout(()=>{if(++pos===seq.length){pause();pos=0;display();$('status').textContent='Sequenza completata.'}else sound()},pos===seq.length-1?2160:1000*Number($('delay').value))
+}
+async function start(){
+ let id=++session;running=true;$('play').textContent='Pausa';
+ try{ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();await ctx.resume();if(id!==session)return;$('status').textContent='Ascolto in corso. Lascia Safari in primo piano.';sound()}
+ catch{pause();$('status').textContent='Audio non disponibile. Riprova in Safari.'}}
+function go(n){let on=running;pause();pos=Math.min(seq.length-1,Math.max(0,n));display();if(on)start()}
+try{
+ let [,id,code]=location.search.match(/^\?(\d+)_([A-Za-z0-9_-]+)$/);seq=decode(code);if(!titles[id]||!seq.length)throw Error();
+ $('song').textContent=titles[id];$('seek').max=seq.length-1;display();
+ $('play').onclick=()=>running?pause():start();$('stop').onclick=()=>{pause();go(0);$('status').textContent='Sequenza ferma.'};
+ $('seek').onchange=()=>go(+$('seek').value);$('prev').onclick=()=>go(pos-1);$('skip').onclick=()=>go(pos+1);
+ document.addEventListener('visibilitychange',()=>{if(document.hidden&&running){pause();$('status').textContent='In pausa. Tocca Riproduci per riprendere.'}})
+}catch{document.querySelectorAll('section,input,div,label').forEach(x=>x.style.display='none');$('status').textContent='Usa il pulsante ▶ iPhone nella riga 2 della canzone per aprire la sequenza.'}
+</script></html>
