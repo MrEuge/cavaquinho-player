@@ -9,14 +9,16 @@
 <small id="status">Tocca Riproduci e lascia Safari in primo piano. Pausa e ripresa ripartono dall’accordo visualizzato.</small></main>
 <script>
 'use strict';
-const $=id=>document.getElementById(id),titles={"1": "Nascente da Paz", "2": "L\u00e1grimas", "3": "Do Fundo do Nosso Quintal", "5": "Amiga da Minha Mulher", "6": "Meu Oceano", "7": "Aquilo que era mulher", "9": "Testamento de Partideiro", "10": "Verdade"},abc='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_',base=[62,67,71,74],names='Do Do♯ Re Mi♭ Mi Fa Fa♯ Sol La♭ La Si♭ Si'.split(' ');
+const $=id=>document.getElementById(id),titles={"1": "Nascente da Paz", "2": "L\u00e1grimas", "3": "Do Fundo do Nosso Quintal", "5": "Amiga da Minha Mulher", "6": "Meu Oceano", "7": "Aquilo que era mulher", "9": "Testamento de Partideiro", "10": "Verdade", "12": "Feijoada Completa"},abc='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_',base=[62,67,71,74],names='Do Do♯ Re Mi♭ Mi Fa Fa♯ Sol La♭ La Si♭ Si'.split(' ');
 function decode(data){
  let list=[],dict=[];
  for(let i=0;i<data.length;){
- let a=abc.indexOf(data[i++]);if(a<0)throw Error();
- if(a<32){if(!dict[a])throw Error();list.push(dict[a]);continue}
+ let a=abc.indexOf(data[i++]);if(a<0)throw Error('Codifica accordi non valida.');
+ if(a<32){if(!dict[a])throw Error('Riferimento accordo non valido.');list.push(dict[a]);continue}
+ if(a===58){if(i+2>data.length)throw Error('Blocco incompleto.');let hi=abc.indexOf(data[i++]),lo=abc.indexOf(data[i++]),at=hi*64+lo;if(hi<0||lo<0||at+8>list.length||list.length>10000)throw Error('Blocco non valido.');list.push(...list.slice(at,at+8));continue}
+ if(i+3>data.length)throw Error('Sequenza incompleta.');
  let v=[a-33];for(let j=0;j<3;j++)v.push(abc.indexOf(data[i++])-1);
- if(v.some(x=>x< -1||x>24)||v.every(x=>x<0))throw Error();
+ if(v.some(x=>x< -1||x>24)||v.every(x=>x<0))throw Error('Diteggiatura non valida.');
  dict.push(v);list.push(v)}
  return list
 }
@@ -51,10 +53,16 @@ async function start(){
  catch{pause();$('status').textContent='Audio non disponibile. Riprova in Safari.'}}
 function go(n){let on=running;pause();pos=Math.min(seq.length-1,Math.max(0,n));display();if(on)start()}
 try{
- let [,id,code]=location.search.match(/^\?(\d+)_([A-Za-z0-9_-]+)$/);seq=decode(code);if(!titles[id]||!seq.length)throw Error();
- $('song').textContent=titles[id];$('seek').max=seq.length-1;display();
+ const match=location.search.match(/^\?(\d+)_([A-Za-z0-9_!\-]+)$/);
+ if(!match)throw Error('Collegamento non valido.');
+ let [,id,code]=match;
+ if(code.includes('!'))throw Error('Uno o più accordi non hanno una diteggiatura valida in Excel. Verifica Archivio e ricalcola il foglio.');
+ seq=decode(code);if(!seq.length)throw Error('Sequenza vuota.');
+ let fromSheet='';
+ try{fromSheet=decodeURIComponent(location.hash.slice(1)).trim()}catch{}
+ $('song').textContent=fromSheet||titles[id]||('Brano '+id);$('seek').max=seq.length-1;display();
  $('play').onclick=()=>running?pause():start();$('stop').onclick=()=>{pause();go(0);$('status').textContent='Sequenza ferma.'};
  $('seek').onchange=()=>go(+$('seek').value);$('prev').onclick=()=>go(pos-1);$('skip').onclick=()=>go(pos+1);
  document.addEventListener('visibilitychange',()=>{if(document.hidden&&running){pause();$('status').textContent='In pausa. Tocca Riproduci per riprendere.'}})
-}catch{document.querySelectorAll('section,input,div,label').forEach(x=>x.style.display='none');$('status').textContent='Usa il pulsante ▶ iPhone nella riga 2 della canzone per aprire la sequenza.'}
+}catch(e){document.querySelectorAll('section,input,div,label').forEach(x=>x.style.display='none');$('status').textContent=(e.message||'Sequenza non valida.')+' Apri dal pulsante ▶ iOS della riga 2 del foglio Excel.'}
 </script></html>
