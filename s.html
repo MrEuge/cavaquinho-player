@@ -6,10 +6,7 @@
 <input id="seek" type="range" min="0" value="0" aria-label="Posizione">
 <div><button id="prev" aria-label="Precedente">◀</button><button id="play">Riproduci</button><button id="stop">Stop</button><button id="skip" aria-label="Successivo">▶</button></div>
 <label>Intervallo fra accordi<select id="delay"><option value="1">1 s</option><option value="1.5">1,5 s</option><option value="2">2 s</option><option selected value="3">3 s</option><option value="4">4 s</option><option value="5">5 s</option></select></label>
-<label style="justify-content:flex-start;gap:8px"><input type="checkbox" id="returnExcel" checked style="width:auto;margin:8px 0"> Torna a Excel al termine</label>
-<audio id="audio" preload="auto" hidden></audio>
-<a href="ms-excel:" id="backExcel" style="display:block;text-align:center;padding:12px;color:#155644;font-weight:600">Torna a Excel</a>
-<small id="status">Player sequenza WAV V2 · Preparazione audio.</small></main>
+<small id="status">Tocca Riproduci e lascia Safari in primo piano. Pausa e ripresa ripartono dall’accordo visualizzato.</small></main>
 <script>
 'use strict';
 const $=id=>document.getElementById(id),titles={"1": "Nascente da Paz", "2": "L\u00e1grimas", "3": "Do Fundo do Nosso Quintal", "5": "Amiga da Minha Mulher", "6": "Meu Oceano", "7": "Aquilo que era mulher", "9": "Testamento de Partideiro", "10": "Verdade"},abc='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_',base=[62,67,71,74],names='Do Do♯ Re Mi♭ Mi Fa Fa♯ Sol La♭ La Si♭ Si'.split(' ');
@@ -23,8 +20,7 @@ function decode(data){
  dict.push(v);list.push(v)}
  return list
 }
-let seq=[],pos=0,running=false,cache=new Map(),session=0,url=null,first=0,interval=3,timer=null;
-const audio=$('audio'),sr=44100,n=Math.ceil(sr*2.15);
+let seq=[],pos=0,ctx,source,timer,running=false,cache=new Map(),session=0;
 const fmt=v=>v.map(x=>x<0?'×':x).join(' · ');
 function display(){
  let v=seq[pos];$('seek').value=pos;$('frets').textContent=fmt(v);$('count').textContent='Accordo '+(pos+1)+' di '+seq.length;
@@ -34,54 +30,31 @@ function display(){
  for(let i=0;i<=n;i++){let y=27+h*i;svg+='<path d="M56 '+y+'h132" stroke="#61756b" stroke-width="'+(!i&&start===1?5:1)+'"/>';if(i<n)svg+='<text x="35" y="'+(y+h*.65)+'" text-anchor="end">'+(start+i)+'</text>'}
  v.forEach((f,i)=>{let x=56+i*44;svg+='<path d="M'+x+' 27v159" stroke="#16382f"/>';svg+=f>0?'<circle cx="'+x+'" cy="'+(27+(f-start+.5)*h)+'" r="'+Math.min(10,h*.43)+'" fill="#146748"/>':'<text x="'+x+'" y="19" text-anchor="middle">'+(f===0?'○':'×')+'</text>'});$('neck').innerHTML=svg
 }
-// Same plucked-string synthesis as the single-chord V5, with equivalent
-// oscillator recurrence from the original sequence player for faster generation.
 function buffer(v){
  let key=v.join();if(cache.has(key))return cache.get(key);
- let samples=new Float32Array(n),played=0;
+ let sr=44100,n=Math.ceil(sr*2.15),b=ctx.createBuffer(1,n,sr),samples=b.getChannelData(0),played=0;
  for(let i=0;i<4;i++){if(v[i]<0)continue;let f=440*2**((base[i]+v[i]-69)/12),off=Math.round(played++*.022*sr);
  for(let k=1;k<=8;k++){let a=2*Math.PI*f*k/sr,d=Math.exp(-(3.3+k*1.35)/sr),ds=d*Math.sin(a),dc=d*Math.cos(a),x=0,y=.15/k**1.15,t=1,step=Math.exp(-1400/sr);
  for(let j=off;j<n;j++){samples[j]+=x*(1-t);let z=x*dc+y*ds;y=y*dc-x*ds;x=z;t*=step}}}
- let peak=0;for(let x of samples)peak=Math.max(peak,Math.abs(x));
- let pcm=new ArrayBuffer(n*2),view=new DataView(pcm),gain=peak?.95/peak:0;
- for(let j=0;j<n;j++)view.setInt16(j*2,Math.round(samples[j]*gain*32767),true);
- cache.set(key,pcm);return pcm;
+ let peak=0;for(let x of samples)peak=Math.max(peak,Math.abs(x));for(let j=0;j<n;j++)samples[j]*=.95/peak;
+ cache.set(key,b);return b
 }
-function sequenceWav(start,seconds){
- const stride=Math.round(seconds*sr),total=(seq.length-start-1)*stride+n;
- const header=new ArrayBuffer(44),d=new DataView(header);
- function txt(o,s){for(let i=0;i<s.length;i++)d.setUint8(o+i,s.charCodeAt(i))}
- txt(0,'RIFF');d.setUint32(4,36+total*2,true);txt(8,'WAVE');txt(12,'fmt ');d.setUint32(16,16,true);d.setUint16(20,1,true);d.setUint16(22,1,true);d.setUint32(24,sr,true);d.setUint32(28,sr*2,true);d.setUint16(32,2,true);d.setUint16(34,16,true);txt(36,'data');d.setUint32(40,total*2,true);
- let parts=[header],silence=new Uint8Array(Math.max(0,stride-n)*2);
- for(let i=start;i<seq.length;i++){
-  let pcm=buffer(seq[i]);
-  if(i===seq.length-1)parts.push(pcm);
-  else {parts.push(stride<n?pcm.slice(0,stride*2):pcm);if(stride>n)parts.push(silence)}
- }
- return new Blob(parts,{type:'audio/wav'});
+function pause(){session++;clearTimeout(timer);running=false;if(source){try{source.stop()}catch{}source=null}$('play').textContent='Riproduci'}
+function sound(){
+ display();if(source)try{source.stop()}catch{}
+ source=ctx.createBufferSource();source.buffer=buffer(seq[pos]);source.connect(ctx.destination);source.start();
+ timer=setTimeout(()=>{if(++pos===seq.length){pause();pos=0;display();$('status').textContent='Sequenza completata.'}else sound()},pos===seq.length-1?2160:1000*Number($('delay').value))
 }
-function sync(){if(!running||!Number.isFinite(audio.currentTime))return;let p=Math.min(seq.length-1,first+Math.floor(audio.currentTime/interval));if(p!==pos){pos=p;display()}}
-function pause(){session++;running=false;clearInterval(timer);audio.pause();$('play').textContent='Riproduci'}
 async function start(){
- pause();let id=++session;first=pos;interval=Number($('delay').value);running=true;$('play').textContent='Pausa';
- try{
-  $('status').textContent='Player WAV V2 · Generazione sequenza…';
-  let blob=sequenceWav(first,interval),old=url;url=URL.createObjectURL(blob);audio.src=url;if(old)URL.revokeObjectURL(old);
-  await audio.play();if(id!==session)return;
-  $('status').textContent='Player WAV V2 · Ascolto in corso.';timer=setInterval(sync,100);
- }catch(e){if(id!==session)return;pause();$('status').textContent='Player WAV V2 · Audio non avviato: '+e.name+'. Tocca Riproduci.'}
-}
+ let id=++session;running=true;$('play').textContent='Pausa';
+ try{ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();await ctx.resume();if(id!==session)return;$('status').textContent='Ascolto in corso. Lascia Safari in primo piano.';sound()}
+ catch{pause();$('status').textContent='Audio non disponibile. Riprova in Safari.'}}
 function go(n){let on=running;pause();pos=Math.min(seq.length-1,Math.max(0,n));display();if(on)start()}
-audio.addEventListener('timeupdate',sync);
-audio.addEventListener('ended',()=>{if(!running)return;pause();pos=0;display();$('status').textContent='Sequenza completata.';if($('returnExcel').checked){$('status').textContent='Sequenza completata. Tentativo ritorno a Excel.';try{location.href='ms-excel:'}catch(e){$('status').textContent='Premi Torna a Excel.'}}});
-$('backExcel').addEventListener('click',pause);
 try{
  let [,id,code]=location.search.match(/^\?(\d+)_([A-Za-z0-9_-]+)$/);seq=decode(code);if(!titles[id]||!seq.length)throw Error();
  $('song').textContent=titles[id];$('seek').max=seq.length-1;display();
  $('play').onclick=()=>running?pause():start();$('stop').onclick=()=>{pause();go(0);$('status').textContent='Sequenza ferma.'};
  $('seek').onchange=()=>go(+$('seek').value);$('prev').onclick=()=>go(pos-1);$('skip').onclick=()=>go(pos+1);
- $('delay').onchange=()=>{if(running)start()};
- document.addEventListener('visibilitychange',()=>{if(document.hidden&&running){pause();$('status').textContent='In pausa. Tocca Riproduci per riprendere.'}});
- start();
+ document.addEventListener('visibilitychange',()=>{if(document.hidden&&running){pause();$('status').textContent='In pausa. Tocca Riproduci per riprendere.'}})
 }catch{document.querySelectorAll('section,input,div,label').forEach(x=>x.style.display='none');$('status').textContent='Usa il pulsante ▶ iPhone nella riga 2 della canzone per aprire la sequenza.'}
 </script></html>
